@@ -1,0 +1,391 @@
+USE sports_db;
+
+DROP PROCEDURE IF EXISTS sp_calculate_and_log_stats;
+
+CREATE TABLE IF NOT EXISTS stats_log (
+    id_log INT AUTO_INCREMENT PRIMARY KEY,
+    report_date DATETIME NOT NULL,
+    total_entries INT NOT NULL,
+    avg_weight DECIMAL(5, 2) NOT NULL,
+    max_weight DECIMAL(5, 1) NOT NULL,
+    sum_places INT NOT NULL
+) ENGINE=InnoDB;
+
+DELIMITER //
+
+CREATE PROCEDURE sp_calculate_and_log_stats()
+BEGIN
+    DECLARE v_count INT DEFAULT 0;
+    DECLARE v_avg DECIMAL(5, 2) DEFAULT 0.00;
+    DECLARE v_max DECIMAL(5, 1) DEFAULT 0.0;
+    DECLARE v_sum INT DEFAULT 0;
+
+    SELECT 
+        COUNT(*),
+        IFNULL(ROUND(AVG(athlete_weight), 2), 0),
+        IFNULL(MAX(athlete_weight), 0),
+        IFNULL(SUM(athlete_place), 0)
+    INTO 
+        v_count, v_avg, v_max, v_sum
+    FROM result;
+
+    INSERT INTO stats_log (report_date, total_entries, avg_weight, max_weight, sum_places)
+    VALUES (NOW(), v_count, v_avg, v_max, v_sum);
+
+    SELECT * FROM stats_log ORDER BY id_log DESC LIMIT 1;
+END //
+
+DELIMITER ;
+
+CALL sp_calculate_and_log_stats();
+
+
+
+
+USE sports_db;
+
+DELIMITER //
+
+CREATE PROCEDURE sp_get_athlete_results(IN p_athlete_code INT)
+BEGIN
+    SELECT 
+        a.surname AS athlete_surname,
+        a.name AS athlete_name,
+        c.competition_name,
+        c.competition_date,
+        r.category,
+        r.athlete_weight,
+        r.athlete_place
+    FROM result r
+    INNER JOIN athlete a ON r.athlete_code = a.athlete_code
+    INNER JOIN competition c ON r.competition_code = c.competition_code
+    WHERE a.athlete_code = p_athlete_code
+    ORDER BY c.competition_date DESC;
+END //
+
+DELIMITER ;
+
+CALL sp_get_athlete_results(1);
+
+
+
+
+USE sports_db;
+
+DROP PROCEDURE IF EXISTS fn_count_positions_by_place;
+
+DELIMITER //
+
+CREATE FUNCTION fn_count_positions_by_place(p_max_place INT)
+RETURNS INT
+READS SQL DATA
+BEGIN
+    DECLARE v_total_positions INT DEFAULT 0;
+
+    SELECT COUNT(*) 
+    INTO v_total_positions
+    FROM result
+    WHERE athlete_place <= p_max_place;
+
+    RETURN v_total_positions;
+END //
+
+DELIMITER ;
+
+SELECT fn_count_positions_by_place(3) AS prize_positions_count;
+
+
+
+
+
+USE sports_db;
+
+DELIMITER //
+
+CREATE FUNCTION fn_count_club_athletes(p_id_club INT)
+RETURNS INT
+READS SQL DATA
+BEGIN
+    DECLARE v_athlete_count INT DEFAULT 0;
+
+    SELECT COUNT(*) 
+    INTO v_athlete_count
+    FROM athlete
+    WHERE id_club = p_id_club;
+
+    RETURN v_athlete_count;
+END //
+
+DELIMITER ;
+
+SELECT 
+    id_club,
+    appelation AS club_name,
+    fn_count_club_athletes(id_club) AS athletes_in_club
+FROM club;
+
+
+
+
+
+4 часть
+
+
+USE sports_db;
+
+DROP TABLE IF EXISTS competition_results;
+
+CREATE TABLE competition_results (
+    record_id INT,
+    athlete_name VARCHAR(100),
+    club_name VARCHAR(100),
+    discharge_name VARCHAR(100),
+    event_date_str VARCHAR(100),
+    weight_str VARCHAR(100),
+    place_num INT,
+    points_num INT
+);
+
+LOAD DATA INFILE 'C:/competition_results.csv'
+INTO TABLE competition_results
+CHARACTER SET utf8mb4
+FIELDS TERMINATED BY ','
+ENCLOSED BY '"'
+LINES TERMINATED BY '\r\n'
+IGNORE 1 ROWS;
+
+
+
+
+USE sports_db;
+
+SELECT
+    record_id,
+    athlete_name,
+    weight_str,
+    discharge_name,
+    ISNULL(weight_str) AS weight_is_null,
+    COALESCE(weight_str, '0,0') AS weight_clean,
+    COALESCE(discharge_name, 'Не указан') AS discharge_clean
+FROM competition_results;
+
+
+
+
+
+
+USE sports_db;
+
+DELETE FROM competition_results
+WHERE athlete_name = 'athlete_name'
+   OR record_id IS NULL
+   OR record_id = 0;
+
+
+
+
+
+
+
+SELECT
+    athlete_name,
+    club_name,
+    discharge_name,
+    event_date_str,
+    weight_str,
+    place_num,
+    points_num,
+    COUNT(*) AS dup_count
+FROM competition_results
+GROUP BY
+    athlete_name,
+    club_name,
+    discharge_name,
+    event_date_str,
+    weight_str,
+    place_num,
+    points_num
+HAVING COUNT(*) > 1;
+
+
+
+
+
+
+
+
+
+
+USE sports_db;
+
+SELECT DISTINCT
+    club_name AS club_old,
+    CASE LOWER(TRIM(club_name))
+        WHEN 'олимп'   THEN 'Олимп'
+        WHEN 'спартак' THEN 'Спартак'
+        WHEN 'торпедо' THEN 'Торпедо'
+        WHEN 'динамо'  THEN 'Динамо'
+        ELSE TRIM(club_name)
+    END AS club_clean,
+    discharge_name AS discharge_old,
+    CASE LOWER(TRIM(COALESCE(discharge_name, '')))
+        WHEN '1 разряд'   THEN '1-й разряд'
+        WHEN '1-й разряд' THEN '1-й разряд'
+        WHEN '2 разряд'   THEN '2-й разряд'
+        WHEN '2-й разряд' THEN '2-й разряд'
+        WHEN '3 разряд'   THEN '3-й разряд'
+        WHEN '3-й разряд' THEN '3-й разряд'
+        WHEN 'кмс'        THEN 'КМС'
+        WHEN 'мс'         THEN 'МС'
+        ELSE 'Не указан'
+    END AS discharge_clean
+FROM competition_results;
+
+
+
+
+
+
+
+
+
+SELECT
+    record_id,
+    athlete_name,
+    STR_TO_DATE(event_date_str, '%d.%m.%Y') AS event_date,
+    CONVERT(REPLACE(NULLIF(TRIM(weight_str), ''), ',', '.'), DECIMAL(6,2)) AS weight_kg,
+    place_num,
+    points_num
+FROM competition_results;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+USE sports_db;
+
+SELECT
+    record_id,
+    athlete_name,
+    CONVERT(REPLACE(NULLIF(TRIM(weight_str), ''), ',', '.'), DECIMAL(6,2)) AS weight_kg,
+    place_num,
+    points_num
+FROM competition_results
+WHERE CONVERT(REPLACE(NULLIF(TRIM(weight_str), ''), ',', '.'), DECIMAL(6,2)) NOT BETWEEN 40 AND 130
+   OR place_num NOT BETWEEN 1 AND 10;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+USE sports_db;
+
+WITH w_data AS (
+    SELECT
+        CONVERT(REPLACE(NULLIF(TRIM(weight_str), ''), ',', '.'), DECIMAL(6,2)) AS w,
+        points_num,
+        ROW_NUMBER() OVER (ORDER BY CONVERT(REPLACE(NULLIF(TRIM(weight_str), ''), ',', '.'), DECIMAL(6,2))) AS rn,
+        COUNT(*) OVER () AS cnt
+    FROM competition_results
+    WHERE weight_str IS NOT NULL AND TRIM(weight_str) <> ''
+)
+SELECT
+    ROUND(AVG(w), 2) AS avg_weight,
+    ROUND(STDDEV_SAMP(w), 2) AS std_weight,
+    MIN(w) AS min_weight,
+    MAX(w) AS max_weight,
+    ROUND(AVG(CASE WHEN rn IN (FLOOR((cnt + 1) * 0.25), CEIL((cnt + 1) * 0.25)) THEN w END), 2) AS q1_weight,
+    ROUND(AVG(CASE WHEN rn IN (FLOOR((cnt + 1) * 0.50), CEIL((cnt + 1) * 0.50)) THEN w END), 2) AS median_weight,
+    ROUND(AVG(CASE WHEN rn IN (FLOOR((cnt + 1) * 0.75), CEIL((cnt + 1) * 0.75)) THEN w END), 2) AS q3_weight,
+    (SELECT points_num FROM w_data GROUP BY points_num ORDER BY COUNT(*) DESC LIMIT 1) AS mode_points
+FROM w_data;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+SELECT
+    record_id,
+    athlete_name,
+    STR_TO_DATE(event_date_str, '%d.%m.%Y') AS event_date,
+    points_num,
+    DENSE_RANK() OVER (ORDER BY points_num DESC) AS rank_points,
+    NTILE(4) OVER (ORDER BY points_num DESC) AS quartile_points,
+    LAG(points_num, 1) OVER (ORDER BY STR_TO_DATE(event_date_str, '%d.%m.%Y'), record_id) AS prev_points,
+    ROUND(
+        AVG(points_num) OVER (
+            ORDER BY STR_TO_DATE(event_date_str, '%d.%m.%Y'), record_id
+            ROWS BETWEEN 2 PRECEDING AND CURRENT ROW
+        ), 2
+    ) AS moving_avg_3
+FROM competition_results;
+
+
+
+
+
+
+
+
+
+USE sports_db;
+
+SELECT
+    record_id,
+    athlete_name,
+    STR_TO_DATE(event_date_str, '%d.%m.%Y') AS event_date,
+    points_num,
+    ROUND(
+        AVG(points_num) OVER (
+            ORDER BY STR_TO_DATE(event_date_str, '%d.%m.%Y'), record_id
+            ROWS BETWEEN 2 PRECEDING AND CURRENT ROW
+        ), 2
+    ) AS ma_3_rows,
+    ROUND(
+        AVG(points_num) OVER (
+            ORDER BY STR_TO_DATE(event_date_str, '%d.%m.%Y'), record_id
+            ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING
+        ), 2
+    ) AS ma_centered_3,
+    ROUND(
+        AVG(points_num) OVER (
+            ORDER BY STR_TO_DATE(event_date_str, '%d.%m.%Y'), record_id
+            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+        ), 2
+    ) AS cumulative_avg,
+    ROUND(
+        AVG(points_num) OVER (
+            ORDER BY TO_DAYS(STR_TO_DATE(event_date_str, '%d.%m.%Y'))
+            RANGE BETWEEN 7 PRECEDING AND CURRENT ROW
+        ), 2
+    ) AS ma_7_days_range
+FROM competition_results;
