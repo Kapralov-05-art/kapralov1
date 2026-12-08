@@ -127,6 +127,74 @@ FROM club;
 
 
 
+USE sports_db;
+
+ALTER TABLE club
+ADD COLUMN IF NOT EXISTS athletes_count INT DEFAULT 0; 
+
+UPDATE club c SET athletes_count = (SELECT COUNT(*) FROM athlete a WHERE a.id_club = c.id_club);
+
+DELIMITER //
+CREATE TRIGGER trg_add_athlete
+AFTER INSERT ON athlete
+FOR EACH ROW
+BEGIN
+    UPDATE club SET athletes_count =  athletes_count + 1 WHERE id_club = NEW.id_club;
+END;
+
+CREATE TRIGGER trg_del_athlete
+AFTER INSERT ON athlete
+FOR EACH ROW
+BEGIN
+    UPDATE club SET athletes_count =  athletes_count - 1 WHERE id_club = OLD.id_club;
+END;
+DELIMITER ;
+
+
+
+USE sports_db;
+
+CREATE TABLE IF NOT EXISTS discharge_backup (
+    discharge_code INT,
+    appelation VARCHAR(50)
+);
+
+DROP PROCEDURE IF EXISTS sp_backup_discharge;
+
+DELIMITER //
+
+CREATE PROCEDURE sp_backup_discharge()
+BEGIN
+    DECLARE done INT DEFAULT 0;
+    DECLARE v_code INT;
+    DECLARE v_name VARCHAR(50);
+
+    DECLARE cur CURSOR FOR SELECT discharge_code, appelation FROM discharge;
+    DECLARE CONTINUE HANDLER FOR NOT FOUND SET done = TRUE;
+
+    TRUNCATE TABLE discharge_backup; 
+
+    OPEN cur; 
+
+    my_loop: LOOP
+        FETCH cur INTO v_code, v_name; 
+        IF done = TRUE THEN LEAVE my_loop; 
+	END IF; 
+
+        INSERT INTO discharge_backup VALUES (v_code, v_name);
+    END LOOP;
+
+    CLOSE cur; 
+
+    SELECT * FROM discharge_backup;
+END //
+
+DELIMITER ;
+
+CALL sp_backup_discharge();
+
+
+
 
 4 часть
 
